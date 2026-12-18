@@ -65,6 +65,137 @@ class TestHermesPayloads(unittest.TestCase):
         list_all.assert_called_once_with()
 
 
+class TestRoleModelRouting(unittest.TestCase):
+    def test_explicit_model_wins_over_role(self):
+        with mock.patch.object(plugin, "run_vibe", return_value="ok") as run:
+            plugin._delegate({
+                "task": "hello",
+                "workdir": "/repo",
+                "model": "mistral-5-0-nano",
+                "role": "reviewer",
+            })
+        self.assertEqual(run.call_args.kwargs["model"], "mistral-5-0-nano")
+
+    def test_role_selects_configured_model(self):
+        with mock.patch.object(plugin, "role_models", return_value={"reviewer": "mistral-large-4"}), \
+             mock.patch.object(plugin, "run_vibe", return_value="ok") as run:
+            plugin._delegate({"task": "hello", "workdir": "/repo", "role": "reviewer"})
+        self.assertEqual(run.call_args.kwargs["model"], "mistral-large-4")
+
+    def test_unknown_role_uses_default(self):
+        with mock.patch.object(plugin, "role_models", return_value={}), \
+             mock.patch.object(plugin, "run_vibe", return_value="ok") as run:
+            plugin._delegate({"task": "hello", "workdir": "/repo", "role": "unknown"})
+        self.assertEqual(run.call_args.kwargs["model"], plugin.DEFAULT_MODEL)
+
+    def test_review_role_selects_configured_model(self):
+        completed = mock.Mock(returncode=0, stdout="diff --git a/a b/a\n", stderr="")
+        with mock.patch("subprocess.run", return_value=completed), \
+             mock.patch.object(plugin, "role_models", return_value={"reviewer": "mistral-large-4"}), \
+             mock.patch.object(plugin, "run_vibe", return_value="ok") as run:
+            plugin._review({"target": "origin/main", "workdir": "/repo", "role": "reviewer"})
+        self.assertEqual(run.call_args.kwargs["model"], "mistral-large-4")
+
+    def test_batch_role_selects_configured_model_for_default(self):
+        with mock.patch.object(plugin, "role_models", return_value={"executor": "mistral-5-0-nano"}), \
+             mock.patch.object(plugin, "create_batch", return_value={
+                 "id": "b1", "items": [{"task": "hello"}],
+             }) as create, mock.patch.object(plugin, "run_batch", return_value="ok"):
+            plugin._batch({"tasks": [{"task": "hello"}], "workdir": "/repo",
+                           "role": "executor", "run_now": True})
+        self.assertEqual(create.call_args.kwargs["model"], "mistral-5-0-nano")
+
+    def test_batch_item_model_wins_over_batch_role(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(plugin, "role_models", return_value={"executor": "mistral-5-0-nano"}), \
+             mock.patch.object(batch_mod, "BATCH_DIR", Path(tmp)), \
+             mock.patch.object(plugin, "run_batch", return_value="ok"):
+            plugin._batch({
+                "tasks": [
+                    {"task": "role-default"},
+                    {"task": "explicit", "model": "mistral-5-0-flash"},
+                ],
+                "workdir": "/repo",
+                "role": "executor",
+                "run_now": False,
+                "batch_id": "role-models",
+            })
+            state = batch_mod._load("role-models")
+        self.assertIsNotNone(state)
+        assert state is not None
+        self.assertEqual(state["items"][0]["model"], "mistral-5-0-nano")
+        self.assertEqual(state["items"][1]["model"], "mistral-5-0-flash")
+
+    def test_env_role_models_override_defaults(self):
+        with mock.patch.object(plugin, "ROLE_MODELS_FILE", Path("/nonexistent")), \
+             mock.patch.dict("os.environ", {
+                 plugin.ROLE_MODELS_ENV: '{"executor":"mistral-5-0-flash","custom":"mistral-5-0-nano"}',
+             }):
+            models = plugin.role_models()
+        self.assertEqual(models["executor"], "mistral-5-0-flash")
+        self.assertEqual(models["custom"], "mistral-5-0-nano")
+        self.assertEqual(models["reviewer"], plugin.DEFAULT_ROLE_MODELS["reviewer"])
+
+    def test_blank_role_keys_and_values_are_ignored(self):
+        with mock.patch.object(plugin, "ROLE_MODELS_FILE", Path("/nonexistent")), \
+             mock.patch.dict("os.environ", {
+                 plugin.ROLE_MODELS_ENV: json.dumps({
+                     "   ": "mistral-5-0-nano",
+                     "executor": "mistral-5-0-flash",
+                     "blank": " ",
+                     "wrong_type": 42,
+                 }),
+             }):
+            models = plugin.role_models()
+        self.assertNotIn("", models)
+        self.assertNotIn("blank", models)
+        self.assertNotIn("wrong_type", models)
+        self.assertEqual(models["executor"], "mistral-5-0-flash")
+
+    def test_invalid_env_role_models_falls_back_to_defaults(self):
+        with mock.patch.object(plugin, "ROLE_MODELS_FILE", Path("/nonexistent")), \
+             mock.patch.dict("os.environ", {plugin.ROLE_MODELS_ENV: "not-json"}):
+            self.assertEqual(plugin.role_models(), plugin.DEFAULT_ROLE_MODELS)
+
+    def test_profile_file_configures_roles_and_env_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "roles.json"
+            config.write_text(json.dumps({"planner": "mistral-medium-latest", "executor": "bad"}))
+            with mock.patch.object(plugin, "ROLE_MODELS_FILE", config), \
+                 mock.patch.dict("os.environ", {
+                     plugin.ROLE_MODELS_ENV: '{"executor":"mistral-5-0-flash"}',
+                 }):
+                models = plugin.role_models()
+        self.assertEqual(models["planner"], "mistral-medium-latest")
+        self.assertEqual(models["executor"], "mistral-5-0-flash")
+        self.assertEqual(models["reviewer"], plugin.DEFAULT_ROLE_MODELS["reviewer"])
+
+    def test_invalid_profile_file_entries_are_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "roles.json"
+            config.write_text(json.dumps({
+                "   ": "mistral-5-0-nano",
+                "executor": " ",
+                "reviewer": 42,
+                "planner": "mistral-medium-latest",
+            }))
+            with mock.patch.object(plugin, "ROLE_MODELS_FILE", config), \
+                 mock.patch.dict("os.environ", {}, clear=True):
+                models = plugin.role_models()
+        self.assertNotIn("", models)
+        self.assertEqual(models["executor"], plugin.DEFAULT_ROLE_MODELS["executor"])
+        self.assertEqual(models["reviewer"], plugin.DEFAULT_ROLE_MODELS["reviewer"])
+        self.assertEqual(models["planner"], "mistral-medium-latest")
+
+    def test_malformed_profile_file_falls_back_to_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "roles.json"
+            config.write_text("not-json")
+            with mock.patch.object(plugin, "ROLE_MODELS_FILE", config), \
+                 mock.patch.dict("os.environ", {}, clear=True):
+                self.assertEqual(plugin.role_models(), plugin.DEFAULT_ROLE_MODELS)
+
+
 class TestKeyResolution(unittest.TestCase):
     def test_env_key_wins(self):
         with mock.patch.dict("os.environ", {"MISTRAL_API_KEY": "  env-key  "}, clear=False):
