@@ -174,5 +174,60 @@ class TestManifest(unittest.TestCase):
         self.assertTrue((ROOT / "__init__.py").is_file())
 
 
+class TestUsage(unittest.TestCase):
+    """Le relevé de facturation ne doit jamais lever, même clé absente ou API muette."""
+
+    def test_no_key(self):
+        import usage
+        self.assertIn("aucune clé", usage.read_usage(None).lower())
+
+    def test_api_unreachable_returns_message(self):
+        import usage
+        with mock.patch.object(usage, "_get", return_value=None):
+            out = usage.read_usage("dummy")
+        self.assertIn("illisibles", out.lower())
+
+    def test_renders_both_buckets(self):
+        import usage
+        sub = {"plan_name": "INDIVIDUAL", "vibe_payg_enabled": False}
+        bud = {
+            "vibe_budget": {"usage_percentage": 2.38, "initial_budget": 255.0,
+                            "currency": "EUR", "reset_at": "2027-01-01T00:00:00Z",
+                            "payg_enabled": False,
+                            "windows": [{"name": "month", "used": 6.07}]},
+            "api_budget": {"usage_percentage": 14.03, "initial_budget": 25.5,
+                           "currency": "EUR", "reset_at": "2027-01-01T00:00:00Z",
+                           "payg_enabled": False,
+                           "windows": [{"name": "month", "used": 3.58}]},
+        }
+        with mock.patch.object(usage, "_get", side_effect=lambda k, p: (
+                sub if "subscription" in p else bud)):
+            out = usage.read_usage("dummy")
+        self.assertIn("Vibe Code", out)
+        self.assertIn("2.38%", out)
+        self.assertIn("Allocation API", out)
+        self.assertIn("14.03%", out)
+        self.assertIn("INDIVIDUAL", out)
+
+    def test_missing_bucket_section(self):
+        import usage
+        bud = {"api_budget": {"usage_percentage": 5.0, "initial_budget": 10.0,
+                              "currency": "EUR"}}
+        with mock.patch.object(usage, "_get", side_effect=lambda k, p: (
+                None if "subscription" in p else bud)):
+            out = usage.read_usage("dummy")
+        self.assertIn("indisponible", out)
+        self.assertIn("5.00%", out)
+
+    def test_payg_warning(self):
+        import usage
+        bud = {"vibe_budget": {"usage_percentage": 100.0, "initial_budget": 255.0,
+                               "currency": "EUR", "payg_enabled": True}}
+        with mock.patch.object(usage, "_get", side_effect=lambda k, p: (
+                None if "subscription" in p else bud)):
+            out = usage.read_usage("dummy")
+        self.assertIn("PAYG", out)
+
+
 if __name__ == "__main__":
     unittest.main()

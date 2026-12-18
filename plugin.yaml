@@ -1,28 +1,31 @@
 name: vibe-delegate
 label: Mistral Vibe Delegate
 kind: standalone
-version: 1.2.0
+version: 1.3.0
 author: lejeunecedric
 homepage: https://github.com/lejeunecedric/hermes-vibe-delegate
 entry: __init__.py
 description: >
   Délègue du code au CLI Mistral Vibe en sous-processus : écriture, refactor,
-  debug, revue de PR/diff, et files de tâches batch avec reprise après
-  interruption. Vibe tourne dans un VIBE_HOME isolé et consomme le compte
-  Mistral de l'utilisateur, jamais le modèle du parent. Linux uniquement.
-  Disclosure — plugin communautaire, non affilié à Mistral ni à Nous Research.
-  Requiert un `vibe` installé séparément (uv tool install mistral-vibe) et une
-  clé Mistral (pool Hermes `mistral-vibe` ou MISTRAL_API_KEY). Les prompts, les
-  schémas d'outils et les résultats partent vers api.mistral.ai via le CLI. La
-  couverture de ces appels par un abonnement Mistral n'est pas garantie et peut
-  être facturée au tarif API.
-tags: [coding-agent, delegation, mistral, vibe, batch, code-review]
+  debug, revue de PR/diff, files de tâches batch avec reprise après
+  interruption, et lecture des compteurs de facturation Mistral. Vibe tourne
+  dans un VIBE_HOME isolé et consomme le compte Mistral de l'utilisateur, jamais
+  le modèle du parent. Linux uniquement. Disclosure — plugin communautaire, non
+  affilié à Mistral ni à Nous Research. Requiert un `vibe` installé séparément
+  (uv tool install mistral-vibe) et une clé Mistral (pool Hermes `mistral-vibe`
+  ou MISTRAL_API_KEY). Les prompts, les schémas d'outils et les résultats
+  partent vers api.mistral.ai via le CLI. `vibe_usage` interroge
+  /v1/billing/budget et /v1/billing/subscription : il indique ce qui A été
+  consommé, il ne force pas le bucket de facturation, qui est décidé côté
+  Mistral selon la clé utilisée.
+tags: [coding-agent, delegation, mistral, vibe, batch, code-review, usage]
 platforms: [linux]
 provides_tools:
   - vibe_delegate
   - vibe_review
   - vibe_batch
   - vibe_batch_status
+  - vibe_usage
 provides_hooks: []
 provides_middleware: []
 requires_env: []

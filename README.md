@@ -2,7 +2,7 @@
 
 Use [Mistral Vibe](https://mistral.ai/products/vibe) as an autonomous coding worker orchestrated by Hermes tools. Vibe is Mistral's provider-hosted AI coding agent with a TUI and a headless CLI.
 
-This plugin exposes it as four first-class Hermes tools, so the agent can delegate work instead of shelling out by hand.
+This plugin exposes it as five first-class Hermes tools, so the agent can delegate work instead of shelling out by hand — and can read the account's real billing counters.
 
 > **Community plugin.** Unofficial, not affiliated with Mistral or Nous Research. Vibe is installed and authenticated separately; the plugin bundles no binaries.
 
@@ -13,6 +13,7 @@ This plugin exposes it as four first-class Hermes tools, so the agent can delega
 - You need long-running coding sessions with progress checks
 - You want parallel task execution in isolated worktrees
 - You want a queue of tasks to grind through unattended, resumable after a kill
+- You need to know what a run actually cost, and on which budget
 
 ## Prerequisites
 
@@ -183,6 +184,42 @@ Every call appends a `[usage]` block parsed from the CLI's `export.json`:
 
 Cost and tokens are **not** aggregated across a batch; read each task's `[usage]`.
 
+## Usage & Billing
+
+`vibe_usage` reads the account's real billing counters — the same numbers the TUI's `/usage` slash command shows (added in Vibe 3.2.5).
+
+It calls two public endpoints with the configured key:
+
+| Endpoint | What it reports |
+|---|---|
+| `GET https://api.mistral.ai/v1/billing/subscription` | plan name, whether Vibe pay-as-you-go is on |
+| `GET https://api.mistral.ai/v1/billing/budget` | `vibe_budget` and `api_budget`: percentage used, amount / cap, currency, reset date, PAYG flag |
+
+```python
+vibe_usage()
+```
+
+```
+Plan: INDIVIDUAL
+  Budget Vibe Code: 2.39% | 6.10 / 255.00 EUR | reset 2027-01-01
+  Allocation API: 14.14% | 3.61 / 25.50 EUR | reset 2027-01-01
+```
+
+Mistral bills against two distinct buckets: the **Vibe Code allowance** and the **API allocation**. `vibe_usage` tells you what has been consumed on each. It does **not** select the bucket — that is decided server-side from the key in use:
+
+- A key minted through the Vibe sign-in flow reports `is_vibe_api_key: true` with `api_key_scope: "vibe"`, and Vibe's own code treats it as a Vibe-scoped key (never pay-as-you-go).
+- A generic API key (`scope: "workspace"`) is the one that draws on the API allocation.
+
+To check which bucket a series of runs actually consumed, read the counters before and after:
+
+```python
+vibe_usage()                                  # before
+vibe_delegate(task="…", workdir="/repo")
+vibe_usage()                                  # after — compare vibe_budget vs api_budget
+```
+
+If you do not have the `see_org_inference_usage` permission, `billing/budget` is unavailable and the tool says so instead of failing.
+
 ## Pitfalls
 
 - **Linux only.** No Windows or macOS support.
@@ -223,7 +260,8 @@ For code tasks: expected files changed, and the relevant tests pass when you run
 - **Linux only.**
 - `requires_hermes: ">=0.23.4"`.
 - Batch cost/tokens are not aggregated.
-- **Billing is not guaranteed.** Vibe handles authentication and inference. Mistral subscription coverage of these calls is not guaranteed and may bill as pay-as-you-go.
+- **`vibe_usage` measures; it does not route.** It reports what each bucket consumed. Whether a call draws on the Vibe Code allowance or the API allocation is decided by Mistral from the key's scope (`is_vibe_api_key` / `api_key_scope`), not by this plugin. Verify with a before/after reading rather than assuming.
+- If pay-as-you-go is enabled on the account, usage past 100% is billed. `vibe_usage` flags this.
 
 ## License
 

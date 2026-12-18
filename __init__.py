@@ -11,10 +11,12 @@ from __future__ import annotations
 
 try:  # paquet
     from .batch import batch_status, create_batch, list_batches, run_batch
-    from .runner import DEFAULT_MODEL, run_vibe
+    from .runner import DEFAULT_MODEL, _pool_api_key, run_vibe
+    from .usage import read_usage
 except ImportError:  # chargé comme module plat par le loader Hermes
     from batch import batch_status, create_batch, list_batches, run_batch
-    from runner import DEFAULT_MODEL, run_vibe
+    from runner import DEFAULT_MODEL, _pool_api_key, run_vibe
+    from usage import read_usage
 
 _MODEL_DESC = (
     "Modèle Vibe. Défaut `mistral-large-4`. Autres: mistral-5-0-flash, "
@@ -205,6 +207,17 @@ BATCH_STATUS_SCHEMA = {
     },
 }
 
+USAGE_SCHEMA = {
+    "name": "vibe_usage",
+    "description": (
+        "Lit les compteurs de facturation Mistral du compte : budget Vibe Code et "
+        "allocation API, avec pourcentage consommé, montants, devise, date de reset "
+        "et état pay-as-you-go. C'est ce qu'affiche `/usage` dans le TUI Vibe. "
+        "Sert à vérifier QUEL bucket une série de runs a consommé."
+    ),
+    "parameters": {"type": "object", "properties": {}, "required": []},
+}
+
 
 def _review(
     target: str,
@@ -309,6 +322,10 @@ def _batch_status(batch_id: str | None = None, **_: object) -> str:
     return batch_status(batch_id) if batch_id else list_batches()
 
 
+def _usage(**_: object) -> str:
+    return read_usage(_pool_api_key())
+
+
 def register(ctx) -> None:
     ctx.register_tool(
         name="vibe_delegate", toolset="vibe_delegate", schema=DELEGATE_SCHEMA,
@@ -333,4 +350,10 @@ def register(ctx) -> None:
         handler=_batch_status,
         description="État d'un batch Vibe, ou liste des batches.",
         emoji="📊", default_platforms=("cli", "desktop", "tui"),
+    )
+    ctx.register_tool(
+        name="vibe_usage", toolset="vibe_delegate", schema=USAGE_SCHEMA,
+        handler=_usage,
+        description="Compteurs de facturation Mistral : budget Vibe Code vs allocation API.",
+        emoji="📈", default_platforms=("cli", "desktop", "tui"),
     )
