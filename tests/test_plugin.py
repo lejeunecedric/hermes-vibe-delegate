@@ -1,0 +1,178 @@
+"""Tests du plugin : aucun appel réseau, aucune clé Mistral requise."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import batch as batch_mod  # noqa: E402
+import runner  # noqa: E402
+
+
+class TestKeyResolution(unittest.TestCase):
+    def test_env_key_wins(self):
+        with mock.patch.dict("os.environ", {"MISTRAL_API_KEY": "  env-key  "}, clear=False):
+            self.assertEqual(runner._pool_api_key(), "env-key")
+
+    def test_pool_reads_access_token(self):
+        """Le pool stocke la clé dans `access_token`, pas `api_key`."""
+        fake = {"credential_pool": {"mistral-vibe": [{"access_token": "pool-key", "api_key": ""}]}}
+        with mock.patch.dict("os.environ", {}, clear=True), \
+             mock.patch.object(runner, "PROFILE_DIR", Path("/nonexistent")), \
+             mock.patch.object(Path, "is_file", return_value=True), \
+             mock.patch.object(Path, "read_text", return_value=json.dumps(fake)):
+            self.assertEqual(runner._pool_api_key(), "pool-key")
+
+    def test_no_key_returns_none(self):
+        with mock.patch.dict("os.environ", {}, clear=True), \
+             mock.patch.object(runner, "PROFILE_DIR", Path("/nonexistent")):
+            self.assertIsNone(runner._pool_api_key())
+
+
+class TestChildEnv(unittest.TestCase):
+    def test_strips_other_api_keys(self):
+        with mock.patch.dict("os.environ", {"OPENAI_API_KEY": "x", "MISTRAL_VIBE_API_KEY": "y"}, clear=False):
+            env = runner._child_env("mistral-secret")
+        self.assertNotIn("OPENAI_API_KEY", env)
+        self.assertNotIn("MISTRAL_VIBE_API_KEY", env)
+        self.assertEqual(env["MISTRAL_API_KEY"], "mistral-secret")
+        self.assertEqual(env["VIBE_HOME"], str(runner.VIBE_HOME))
+
+    def test_local_bin_on_path_no_duplicate(self):
+        env = runner._child_env("k")
+        parts = env["PATH"].split(":")
+        local = str(Path.home() / ".local/bin")
+        self.assertIn(local, parts)
+        self.assertEqual(parts.count(local), 1)
+
+
+class TestUsageParsing(unittest.TestCase):
+    def test_reads_export_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "export.json").write_text(json.dumps({
+                "tokenUsage": {"total_tokens": 10}, "cost": 0.5, "outcome": "finished",
+            }))
+            usage = runner._read_usage(d)
+        self.assertEqual(usage["tokens"], {"total_tokens": 10})
+        self.assertEqual(usage["cost"], 0.5)
+        self.assertEqual(usage["outcome"], "finished")
+
+    def test_missing_and_invalid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            self.assertEqual(runner._read_usage(d), {})
+            (d / "export.json").write_text("not json")
+            self.assertEqual(runner._read_usage(d), {})
+
+
+class TestBatchState(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._patch = mock.patch.object(batch_mod, "BATCH_DIR", Path(self.tmp.name))
+        self._patch.start()
+
+    def tearDown(self):
+        self._patch.stop()
+        self.tmp.cleanup()
+
+    def test_create_assigns_ids_and_pending(self):
+        state = batch_mod.create_batch([{"task": "a"}, {"task": "b"}])
+        self.assertEqual([i["id"] for i in state["items"]], ["t0", "t1"])
+        self.assertTrue(all(i["status"] == "pending" for i in state["items"]))
+
+    def test_string_items_accepted(self):
+        state = batch_mod.create_batch(["a", "b"])  # type: ignore[arg-type]
+        self.assertEqual(len(state["items"]), 2)
+
+    def test_empty_task_rejected(self):
+        with self.assertRaises(ValueError):
+            batch_mod.create_batch([{"id": "x"}])
+
+    def test_done_items_never_rerun(self):
+        """Le cœur de la reprise : un item `done` ne doit pas rappeler run_vibe."""
+        state = batch_mod.create_batch([{"task": "a"}, {"task": "b"}], batch_id="b1")
+        state["items"][0]["status"] = "done"
+        batch_mod._save(state)
+        calls = []
+
+        def fake_run(*args, **kw):
+            calls.append(kw.get("task", args[0] if args else None))
+            return "ok"
+
+        with mock.patch.object(batch_mod, "run_vibe", fake_run):
+            batch_mod.run_batch("b1")
+
+        self.assertEqual(calls, ["b"])  # seul l'item pending a tourné
+
+    def test_failure_isolated(self):
+        batch_mod.create_batch([{"task": "bad"}, {"task": "good"}], batch_id="b2")
+        results = {"bad": "ERREUR: boom", "good": "ok"}
+        with mock.patch.object(batch_mod, "run_vibe", lambda **kw: results[kw["task"]]):
+            batch_mod.run_batch("b2")
+        state = batch_mod._load("b2") or {}
+        self.assertEqual(state["items"][0]["status"], "failed")
+        self.assertEqual(state["items"][1]["status"], "done")
+
+    def test_stop_on_error_halts(self):
+        batch_mod.create_batch([{"task": "bad"}, {"task": "next"}], batch_id="b3")
+        calls = []
+
+        def fake_run(*args, **kw):
+            calls.append(kw.get("task", args[0] if args else None))
+            return "ERREUR: boom" if kw.get("task") == "bad" else "ok"
+
+        with mock.patch.object(batch_mod, "run_vibe", fake_run):
+            batch_mod.run_batch("b3", stop_on_error=True)
+
+        self.assertEqual(calls, ["bad"])
+        self.assertEqual((batch_mod._load("b3") or {})["status"], "stopped")
+
+    def test_max_items_pauses_then_resumes(self):
+        batch_mod.create_batch([{"task": "a"}, {"task": "b"}, {"task": "c"}], batch_id="b4")
+        with mock.patch.object(batch_mod, "run_vibe", lambda **kw: "ok"):
+            batch_mod.run_batch("b4", max_items=1)
+            state = batch_mod._load("b4") or {}
+            self.assertEqual(state["status"], "paused")
+            self.assertEqual(sum(1 for i in state["items"] if i["status"] == "done"), 1)
+
+            batch_mod.run_batch("b4")  # reprise
+            self.assertEqual((batch_mod._load("b4") or {})["status"], "done")
+
+    def test_retry_failed_flag(self):
+        batch_mod.create_batch([{"task": "a"}], batch_id="b5")
+        calls = []
+
+        def fake_run(*args, **kw):
+            calls.append(kw.get("task", args[0] if args else None))
+            return "ERREUR: boom"
+
+        with mock.patch.object(batch_mod, "run_vibe", fake_run):
+            batch_mod.run_batch("b5")
+            batch_mod.run_batch("b5")  # sans retry : rien
+            self.assertEqual(len(calls), 1)
+            batch_mod.run_batch("b5", retry_failed=True)
+            self.assertEqual(len(calls), 2)
+
+    def test_unknown_batch(self):
+        self.assertIn("ERREUR", batch_mod.run_batch("nope"))
+
+
+class TestManifest(unittest.TestCase):
+    def test_declares_all_registered_tools(self):
+        text = (ROOT / "plugin.yaml").read_text()
+        for tool in ("vibe_delegate", "vibe_review", "vibe_batch", "vibe_batch_status"):
+            self.assertIn(tool, text)
+
+    def test_entry_exists(self):
+        self.assertTrue((ROOT / "__init__.py").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

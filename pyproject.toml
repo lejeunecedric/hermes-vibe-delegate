@@ -1,0 +1,20 @@
+[project]
+name = "hermes-vibe-delegate"
+version = "1.2.0"
+description = "Délègue du code au CLI Mistral Vibe depuis Hermes Agent (plugin communautaire)"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "lejeunecedric" }]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/lejeunecedric/hermes-vibe-delegate"
+Issues = "https://github.com/lejeunecedric/hermes-vibe-delegate/issues"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["runner", "batch"]
