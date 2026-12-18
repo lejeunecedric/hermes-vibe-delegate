@@ -69,12 +69,18 @@ class TestRoleModelRouting(unittest.TestCase):
     def test_default_role_models_match_plugin_defaults(self):
         self.assertEqual(plugin.DEFAULT_ROLE_MODELS, {
             "planner": "mistral-5-0-flash",
-            "plan-checker": "mistral-large-4",
+            "plan-checker": "mistral-5-0-flash",
             "executor": "mistral-5-0-nano",
             "fixer": "mistral-5-0-flash",
             "reviewer": "mistral-5-0-flash",
             "verifier": "mistral-5-0-nano",
         })
+
+    def test_general_default_is_flash(self):
+        self.assertEqual(plugin.DEFAULT_MODEL, "mistral-5-0-flash")
+        with mock.patch.object(plugin, "ROLE_MODELS_FILE", Path("/nonexistent")), \
+             mock.patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(plugin.resolve_model({}), "mistral-5-0-flash")
 
     def test_explicit_model_wins_over_role(self):
         with mock.patch.object(plugin, "run_vibe", return_value="ok") as run:

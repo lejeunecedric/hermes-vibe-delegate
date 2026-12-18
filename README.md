@@ -85,7 +85,7 @@ vibe_delegate(task="Port the parser to Rust", workdir="/repo",
 ## Model Selection by Role
 
 `model` explicit has the highest priority. Without it, `role` selects a model
-from the role map, then falls back to `mistral-large-4`:
+from the role map, then falls back to `mistral-5-0-flash`:
 
 ```python
 vibe_delegate(task="Plan the next phase", workdir="/repo", role="planner")
@@ -93,10 +93,9 @@ vibe_delegate(task="Implement the parser", workdir="/repo", role="executor")
 vibe_review(target="origin/main", workdir="/repo", role="reviewer")
 ```
 
-Default roles: `planner`, `reviewer`, and `fixer` use `mistral-5-0-flash`;
-`executor` and `verifier` use `mistral-5-0-nano`. `plan-checker` retains
-`mistral-large-4` for careful planning checks. Without a role, the general default
-remains `mistral-large-4`.
+Default roles: `planner`, `plan-checker`, `reviewer`, and `fixer` use
+`mistral-5-0-flash`; `executor` and `verifier` use `mistral-5-0-nano`.
+Without a role, the general default is also `mistral-5-0-flash`.
 
 Customize the map per Hermes profile in
 `<profile>/plugin-data/vibe-delegate/roles.json`:
@@ -142,7 +141,7 @@ For a raw interactive TUI, run `vibe` yourself in a `pty=true` terminal outside 
 |---|---|
 | `task` | the prompt; one-shot execution |
 | `workdir` | scope the run to a directory |
-| `model` | force a model (`mistral-large-4` by default) |
+| `model` | force a model (`mistral-5-0-flash` by default) |
 | `role` | select a configured model by delegation role; explicit `model` wins |
 | `thinking` | reasoning effort: `off` / `low` / `medium` / `high` / `xhigh` / `max` |
 | `continue_session` / `resume_session` | continue the last session, or a specific id |
