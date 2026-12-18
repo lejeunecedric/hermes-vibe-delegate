@@ -322,7 +322,7 @@ def _batch_status(batch_id: str | None = None, **_: object) -> str:
     return batch_status(batch_id) if batch_id else list_batches()
 
 
-def _usage(**_: object) -> str:
+def _usage(*_a: object, **_: object) -> str:
     return read_usage(_pool_api_key())
 
 
