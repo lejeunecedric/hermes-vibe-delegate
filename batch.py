@@ -148,7 +148,23 @@ def run_batch(
     pending = [i for i in state["items"] if i.get("status") in {"pending", "running"}]
     state["status"] = "done" if not pending else "partial"
     _save(state)
-    return _summarize(state)
+    return _summarize(state) + _usage_details(state)
+
+
+def _usage_details(state: dict) -> str:
+    """Retourne le coût et les deltas de chaque tâche exécutée."""
+    rows = []
+    for item in state.get("items", []):
+        result = item.get("result") or ""
+        if not result:
+            continue
+        usage = next((line for line in result.splitlines() if line.startswith("[usage]")), "")
+        budgets = "\n".join(
+            line for line in result.splitlines()
+            if line.startswith("[budgets]") or line.startswith("  ")
+        )
+        rows.append(f"\n[{item['id']}] {usage}\n{budgets}".rstrip())
+    return "\n".join(rows) if rows else ""
 
 
 def batch_status(batch_id: str) -> str:

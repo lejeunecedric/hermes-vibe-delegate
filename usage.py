@@ -65,6 +65,49 @@ def _bucket(entry: dict[str, Any] | None, label: str) -> str:
     return " | ".join(bits)
 
 
+def _used(entry: dict[str, Any] | None) -> tuple[float | None, str]:
+    if not isinstance(entry, dict):
+        return None, ""
+    currency = str(entry.get("currency", ""))
+    for window in entry.get("windows") or []:
+        if isinstance(window, dict) and isinstance(window.get("used"), (int, float)):
+            return float(window["used"]), currency
+    if isinstance(entry.get("used"), (int, float)):
+        return float(entry["used"]), currency
+    return None, currency
+
+
+def read_budgets(api_key: str | None) -> dict[str, Any] | None:
+    """Instantané brut des deux compteurs, sans déduction sur le bucket utilisé."""
+    if not api_key:
+        return None
+    return _get(api_key, "billing/budget")
+
+
+def format_delta(before: dict[str, Any] | None, after: dict[str, Any] | None) -> str:
+    """Montre uniquement les deltas observés ; ne prétend pas identifier la clé."""
+    lines = ["[budgets]"]
+    deltas: dict[str, float] = {}
+    for key, label in (("vibe_budget", "Vibe Code"), ("api_budget", "Allocation API")):
+        old = _used(before.get(key) if before else None)[0]
+        new, currency = _used(after.get(key) if after else None)
+        if old is None or new is None:
+            lines.append(f"  {label}: indisponible (avant/après non lisible)")
+            continue
+        delta = new - old
+        deltas[key] = delta
+        lines.append(f"  {label}: {delta:+.2f} {currency}".replace(".", ",", 1))
+    if deltas.get("api_budget", 0) > 0.005 and abs(deltas.get("vibe_budget", 0)) <= 0.005:
+        lines.append("  Allocation API a augmenté ; Vibe Code est inchangé sur ce relevé.")
+    elif deltas.get("vibe_budget", 0) > 0.005 and abs(deltas.get("api_budget", 0)) <= 0.005:
+        lines.append("  Vibe Code a augmenté ; Allocation API est inchangée sur ce relevé.")
+    elif len(deltas) == 2 and all(value > 0.005 for value in deltas.values()):
+        lines.append("  Les deux compteurs ont augmenté ; le bucket exact reste déterminé côté Mistral.")
+    elif len(deltas) == 2:
+        lines.append("  Aucun changement mesurable sur les deux compteurs.")
+    return "\n".join(lines)
+
+
 def read_usage(api_key: str | None) -> str:
     """Rapport lisible des deux budgets. Ne lève jamais."""
     if not api_key:
@@ -91,19 +134,7 @@ def read_usage(api_key: str | None) -> str:
     if isinstance(budget, dict):
         lines.append(_bucket(budget.get("vibe_budget"), "Budget Vibe Code"))
         lines.append(_bucket(budget.get("api_budget"), "Allocation API"))
-        vibe = budget.get("vibe_budget") or {}
-        api = budget.get("api_budget") or {}
-        vp = vibe.get("usage_percentage")
-        ap = api.get("usage_percentage")
-        if isinstance(vp, (int, float)) and isinstance(ap, (int, float)):
-            if vp < ap / 4:
-                lines.append("\nLecture: le budget Vibe bouge bien plus que l'API "
-                             "-> les runs tapent sur le quota Vibe Code.")
-            elif abs(vp - ap) < 0.01:
-                lines.append("\nLecture: les deux compteurs bougent identiquement "
-                             "-> impossible de distinguer le bucket sur ce relevé.")
     lines.append(
-        "\nRappel: ce relevé mesure la consommation, il ne force pas le bucket. "
-        "Le routage est décidé côté Mistral selon la clé utilisée."
+        "\nCes montants sont des relevés ; le bucket d'un run se vérifie avec son delta avant/après."
     )
     return "\n".join(lines)

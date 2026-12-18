@@ -76,7 +76,7 @@ class TestRoleModelRouting(unittest.TestCase):
             "verifier": "mistral-5-0-nano",
         })
 
-    def test_general_default_is_flash(self):
+    def test_general_default_is_unchanged(self):
         self.assertEqual(plugin.DEFAULT_MODEL, "mistral-5-0-flash")
         with mock.patch.object(plugin, "ROLE_MODELS_FILE", Path("/nonexistent")), \
              mock.patch.dict("os.environ", {}, clear=True):
@@ -212,6 +212,35 @@ class TestRoleModelRouting(unittest.TestCase):
                 self.assertEqual(plugin.role_models(), plugin.DEFAULT_ROLE_MODELS)
 
 
+class TestUsageRouting(unittest.TestCase):
+    def test_runner_default_matches_plugin_default(self):
+        self.assertEqual(plugin.DEFAULT_MODEL, runner.DEFAULT_MODEL)
+
+    def test_run_vibe_appends_native_usage_and_budget_delta(self):
+        completed = mock.Mock(returncode=0, stdout="OK", stderr="")
+        export = {"usage": {"input_tokens": 8, "output_tokens": 2}, "cost_usd": 0.0}
+        before = {
+            "vibe_budget": {"currency": "EUR", "windows": [{"used": 7.17}]},
+            "api_budget": {"currency": "EUR", "windows": [{"used": 6.73}]},
+        }
+        after = {
+            "vibe_budget": {"currency": "EUR", "windows": [{"used": 7.18}]},
+            "api_budget": {"currency": "EUR", "windows": [{"used": 6.73}]},
+        }
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(runner, "_resolve_vibe", return_value="/bin/vibe"), \
+             mock.patch.object(runner, "_pool_api_key", return_value="secret"), \
+             mock.patch.object(runner, "_prepare_home", return_value=Path(tmp)), \
+             mock.patch.object(runner, "RUNS_DIR", Path(tmp) / "runs"), \
+             mock.patch.object(runner.subprocess, "run", return_value=completed), \
+             mock.patch.object(runner, "_read_usage", return_value=export), \
+             mock.patch("usage.read_budgets", side_effect=[before, after]):
+            result = runner.run_vibe(task="OK", workdir=tmp)
+        self.assertIn('"cost_usd": 0.0', result)
+        self.assertIn("Vibe Code: +0,01 EUR", result)
+        self.assertNotIn("secret", result)
+
+
 class TestKeyResolution(unittest.TestCase):
     def test_env_key_wins(self):
         with mock.patch.dict("os.environ", {"MISTRAL_API_KEY": "  env-key  "}, clear=False):
@@ -261,12 +290,53 @@ class TestUsageParsing(unittest.TestCase):
         self.assertEqual(usage["cost"], 0.5)
         self.assertEqual(usage["outcome"], "finished")
 
+    def test_reads_vibe_native_cost_usd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "export.json").write_text(json.dumps({
+                "usage": {"input_tokens": 8, "output_tokens": 2},
+                "cost_usd": 0.0, "outcome": "finished",
+            }))
+            usage = runner._read_usage(d)
+        self.assertEqual(usage["cost_usd"], 0.0)
+        self.assertEqual(usage["tokens"]["total_tokens"], 10)
+
     def test_missing_and_invalid(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             self.assertEqual(runner._read_usage(d), {})
             (d / "export.json").write_text("not json")
             self.assertEqual(runner._read_usage(d), {})
+
+
+class TestBudgetDelta(unittest.TestCase):
+    def test_reports_observed_delta_without_inferring_bucket(self):
+        import usage
+        before = {
+            "vibe_budget": {"used": 7.17, "initial_budget": 255, "currency": "EUR"},
+            "api_budget": {"used": 6.66, "initial_budget": 25.5, "currency": "EUR"},
+        }
+        after = {
+            "vibe_budget": {"used": 7.17, "initial_budget": 255, "currency": "EUR"},
+            "api_budget": {"used": 6.73, "initial_budget": 25.5, "currency": "EUR"},
+        }
+        for key in ("vibe_budget", "api_budget"):
+            bucket = dict(before[key])
+            bucket.setdefault("windows", [{"used": bucket["used"]}])
+            before[key] = bucket
+            bucket = dict(after[key])
+            bucket.setdefault("windows", [{"used": bucket["used"]}])
+            after[key] = bucket
+        report = usage.format_delta(before, after)
+        self.assertIn("Vibe Code: +0,00 EUR", report)
+        self.assertIn("Allocation API: +0,07 EUR", report)
+        self.assertIn("Allocation API a augmenté", report)
+        self.assertNotIn("les runs tapent", report)
+
+    def test_unavailable_budget_is_explicit(self):
+        import usage
+        report = usage.format_delta(None, None)
+        self.assertIn("indisponible", report)
 
 
 class TestBatchState(unittest.TestCase):
@@ -356,6 +426,15 @@ class TestBatchState(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             batch_mod.run_batch("b5", retry_failed=True)
             self.assertEqual(len(calls), 2)
+
+    def test_batch_result_includes_each_task_usage(self):
+        batch_mod.create_batch([{"task": "a"}], batch_id="usage-batch")
+        result = "ok\n[usage] {\"cost_usd\": 0.0}\n\n[budgets]\n  Vibe Code: +0,01 EUR"
+        with mock.patch.object(batch_mod, "run_vibe", return_value=result):
+            report = batch_mod.run_batch("usage-batch")
+        self.assertIn("[t0]", report)
+        self.assertIn('"cost_usd": 0.0', report)
+        self.assertIn("Vibe Code: +0,01 EUR", report)
 
     def test_unknown_batch(self):
         self.assertIn("ERREUR", batch_mod.run_batch("nope"))

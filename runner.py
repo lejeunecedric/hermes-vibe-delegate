@@ -104,9 +104,18 @@ def _read_usage(output_dir: Path) -> dict:
         return {}
     if not isinstance(data, dict):
         return {}
+    usage_data = data.get("usage") if isinstance(data.get("usage"), dict) else {}
     keep = {}
+    if usage_data:
+        tokens = dict(usage_data)
+        if "total_tokens" not in tokens:
+            tokens["total_tokens"] = sum(
+                value for key, value in tokens.items()
+                if key in {"input_tokens", "output_tokens"} and isinstance(value, (int, float))
+            )
+        keep["tokens"] = tokens
     for src, dst in (
-        ("tokenUsage", "tokens"), ("usage", "tokens"), ("cost", "cost"),
+        ("tokenUsage", "tokens"), ("cost", "cost"), ("cost_usd", "cost_usd"),
         ("totalCost", "cost"), ("stopReason", "stop_reason"), ("outcome", "outcome"),
     ):
         if src in data and dst not in keep:
@@ -141,11 +150,15 @@ def run_vibe(
         return "ERREUR: binaire `vibe` introuvable (attendu dans ~/.local/bin/vibe)."
 
     api_key = _pool_api_key()
+    from usage import format_delta, read_budgets
+
     if not api_key:
         return (
             "ERREUR: aucune clé Mistral disponible. Ajoute-la avec "
-            "`hermes auth add mistral-vibe`, ou exporte MISTRAL_API_KEY."
+            "`hermes auth add mistral-vibe`, ou exporte MISTRAL_API_KEY.\n\n"
+            + format_delta(None, None)
         )
+    before_budgets = read_budgets(api_key)
 
     _prepare_home()
     cwd = Path(workdir).expanduser() if workdir else Path.cwd()
@@ -211,14 +224,23 @@ def run_vibe(
             text=True, timeout=limit + 30,
         )
     except subprocess.TimeoutExpired:
-        return f"ERREUR: Vibe a dépassé la limite de {limit}s."
+        return (
+            f"ERREUR: Vibe a dépassé la limite de {limit}s.\n\n"
+            + format_delta(before_budgets, read_budgets(api_key))
+        )
     except OSError as exc:
-        return f"ERREUR: lancement de Vibe impossible: {exc}"
+        return (
+            f"ERREUR: lancement de Vibe impossible: {exc}\n\n"
+            + format_delta(before_budgets, read_budgets(api_key))
+        )
 
     out = (proc.stdout or "").strip()
     err = (proc.stderr or "").strip()
     if proc.returncode != 0 and not out:
-        return f"ERREUR Vibe (code {proc.returncode}):\n{err[-2000:]}"
+        return (
+            f"ERREUR Vibe (code {proc.returncode}):\n{err[-2000:]}\n\n"
+            + format_delta(before_budgets, read_budgets(api_key))
+        )
 
     if out_dir is not None:
         usage = _read_usage(out_dir)
@@ -228,4 +250,5 @@ def run_vibe(
             shutil.rmtree(out_dir, ignore_errors=True)
     if err and "Reading API keys" not in err:
         out = f"{out}\n\n[stderr]\n{err[-1500:]}".strip()
-    return out or "(Vibe n'a produit aucune sortie)"
+    out = out or "(Vibe n'a produit aucune sortie)"
+    return out + "\n\n" + format_delta(before_budgets, read_budgets(api_key))
