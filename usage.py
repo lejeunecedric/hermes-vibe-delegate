@@ -13,6 +13,7 @@ Les deux peuvent être absents (plateforme self-hosted, ou permission
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 API_BASE = "https://api.mistral.ai/v1"
@@ -84,6 +85,17 @@ def read_budgets(api_key: str | None) -> dict[str, Any] | None:
     return _get(api_key, "billing/budget")
 
 
+MIN_VISIBLE_DELTA = 0.0000001
+
+
+def _delta_decimals(delta: float) -> int:
+    """Deux décimales pour les montants courants ; jamais masquer un delta non nul."""
+    if delta == 0 or abs(delta) >= 0.005:
+        return 2
+    decimals = max(6, 1 - math.floor(math.log10(abs(delta))))
+    return min(12, decimals)
+
+
 def format_delta(before: dict[str, Any] | None, after: dict[str, Any] | None) -> str:
     """Montre uniquement les deltas observés ; ne prétend pas identifier la clé."""
     lines = ["[budgets]"]
@@ -96,12 +108,30 @@ def format_delta(before: dict[str, Any] | None, after: dict[str, Any] | None) ->
             continue
         delta = new - old
         deltas[key] = delta
-        lines.append(f"  {label}: {delta:+.2f} {currency}".replace(".", ",", 1))
-    if deltas.get("api_budget", 0) > 0.005 and abs(deltas.get("vibe_budget", 0)) <= 0.005:
-        lines.append("  Allocation API a augmenté ; Vibe Code est inchangé sur ce relevé.")
-    elif deltas.get("vibe_budget", 0) > 0.005 and abs(deltas.get("api_budget", 0)) <= 0.005:
+        decimals = _delta_decimals(delta)
+        formatted = f"{delta:+.{decimals}f}".replace(".", ",", 1)
+        if decimals > 2:
+            formatted = formatted.rstrip("0").rstrip(",")
+        lines.append(f"  {label}: {formatted} {currency}")
+    api_delta = deltas.get("api_budget")
+    vibe_delta = deltas.get("vibe_budget")
+    if (
+        api_delta is not None
+        and api_delta > MIN_VISIBLE_DELTA
+        and vibe_delta is not None
+        and abs(vibe_delta) <= MIN_VISIBLE_DELTA
+    ):
+        lines.append(
+            "  WARNING: Allocation API augmentée au lieu du budget Vibe Code.\n"
+            "  Vérifier la connexion Vibe / la clé API : ce run semble utiliser l’allocation API."
+        )
+    elif (
+        vibe_delta is not None
+        and vibe_delta > MIN_VISIBLE_DELTA
+        and (api_delta is None or abs(api_delta) <= MIN_VISIBLE_DELTA)
+    ):
         lines.append("  Vibe Code a augmenté ; Allocation API est inchangée sur ce relevé.")
-    elif len(deltas) == 2 and all(value > 0.005 for value in deltas.values()):
+    elif len(deltas) == 2 and all(value > MIN_VISIBLE_DELTA for value in deltas.values()):
         lines.append("  Les deux compteurs ont augmenté ; le bucket exact reste déterminé côté Mistral.")
     elif len(deltas) == 2:
         lines.append("  Aucun changement mesurable sur les deux compteurs.")

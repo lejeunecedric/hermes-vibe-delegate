@@ -1,7 +1,7 @@
 name: vibe-delegate
 label: Mistral Vibe Delegate
 kind: standalone
-version: 1.3.1
+version: 1.3.2
 author: lejeunecedric
 homepage: https://github.com/lejeunecedric/hermes-vibe-delegate
 entry: __init__.py

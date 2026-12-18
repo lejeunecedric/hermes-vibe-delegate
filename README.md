@@ -222,6 +222,17 @@ Every call appends a `[usage]` block parsed from the CLI's `export.json`:
 
 Cost and tokens are **not** aggregated across a batch; read each task's `[usage]`.
 
+Every run also reads the billing counters immediately before and after execution and appends a `[budgets]` block. Small nonzero deltas remain visible instead of rounding to zero.
+
+If the API allocation increases while the Vibe Code counter stays unchanged, the plugin adds:
+
+```
+WARNING: Allocation API augmentée au lieu du budget Vibe Code.
+Vérifier la connexion Vibe / la clé API : ce run semble utiliser l’allocation API.
+```
+
+This warning is based only on measured deltas. It is not emitted when either counter is unavailable or when both counters increase; in those cases the exact billing bucket remains undetermined.
+
 ## Usage & Billing
 
 `vibe_usage` reads the account's real billing counters — the same numbers the TUI's `/usage` slash command shows (added in Vibe 3.2.5).

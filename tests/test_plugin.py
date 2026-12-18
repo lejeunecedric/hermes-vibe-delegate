@@ -310,6 +310,69 @@ class TestUsageParsing(unittest.TestCase):
 
 
 class TestBudgetDelta(unittest.TestCase):
+    @staticmethod
+    def _budget(vibe: float, api: float) -> dict:
+        return {
+            "vibe_budget": {"currency": "EUR", "windows": [{"used": vibe}]},
+            "api_budget": {"currency": "EUR", "windows": [{"used": api}]},
+        }
+
+    def test_warns_when_consumption_hits_api_instead_of_vibe(self):
+        import usage
+        report = usage.format_delta(
+            self._budget(7.2251837581, 7.7378570659),
+            self._budget(7.2251837581, 7.7480570659),
+        )
+        self.assertIn("WARNING: Allocation API augmentée", report)
+        self.assertIn("au lieu du budget Vibe Code", report)
+        self.assertIn("Vérifier la connexion Vibe / la clé API", report)
+
+    def test_small_api_delta_still_warns(self):
+        import usage
+        report = usage.format_delta(
+            self._budget(7.2251837581, 7.7378570659),
+            self._budget(7.2251837581, 7.7380570659),
+        )
+        self.assertIn("WARNING: Allocation API augmentée", report)
+
+    def test_small_vibe_delta_is_not_rounded_to_zero(self):
+        import usage
+        before = self._budget(7.2251837581, 7.7378570659)
+        after = self._budget(7.2253997006, 7.7378570659)
+        report = usage.format_delta(before, after)
+        self.assertIn("Vibe Code: +0,000216 EUR", report)
+        self.assertIn("Allocation API: +0,00 EUR", report)
+        self.assertNotIn("WARNING: Allocation API", report)
+
+    def test_does_not_warn_when_both_counters_move(self):
+        import usage
+        report = usage.format_delta(
+            self._budget(7.2251837581, 7.7378570659),
+            self._budget(7.2263997006, 7.7480570659),
+        )
+        self.assertNotIn("WARNING: Allocation API", report)
+
+    def test_no_warning_when_budgets_unavailable(self):
+        import usage
+        self.assertNotIn("WARNING:", usage.format_delta(None, None))
+
+    def test_does_not_warn_when_vibe_counter_is_unavailable(self):
+        import usage
+        before = {"api_budget": {"currency": "EUR", "used": 7.0}}
+        after = {"api_budget": {"currency": "EUR", "used": 7.01}}
+        report = usage.format_delta(before, after)
+        self.assertIn("Vibe Code: indisponible", report)
+        self.assertNotIn("WARNING:", report)
+
+    def test_tiny_nonzero_api_delta_is_visible_and_warns(self):
+        import usage
+        report = usage.format_delta(
+            self._budget(7.0, 7.0),
+            self._budget(7.0, 7.0000002),
+        )
+        self.assertIn("Allocation API: +0,0000002 EUR", report)
+        self.assertIn("WARNING: Allocation API augmentée", report)
+
     def test_reports_observed_delta_without_inferring_bucket(self):
         import usage
         before = {
@@ -330,8 +393,22 @@ class TestBudgetDelta(unittest.TestCase):
         report = usage.format_delta(before, after)
         self.assertIn("Vibe Code: +0,00 EUR", report)
         self.assertIn("Allocation API: +0,07 EUR", report)
-        self.assertIn("Allocation API a augmenté", report)
+        self.assertIn("WARNING: Allocation API augmentée", report)
         self.assertNotIn("les runs tapent", report)
+
+    def test_small_delta_is_not_rounded_to_zero(self):
+        import usage
+        before = {
+            "vibe_budget": {"currency": "EUR", "windows": [{"used": 7.2251837581}]},
+            "api_budget": {"currency": "EUR", "windows": [{"used": 7.7378570659}]},
+        }
+        after = {
+            "vibe_budget": {"currency": "EUR", "windows": [{"used": 7.2253997006}]},
+            "api_budget": {"currency": "EUR", "windows": [{"used": 7.7378570659}]},
+        }
+        report = usage.format_delta(before, after)
+        self.assertIn("Vibe Code: +0,000216 EUR", report)
+        self.assertIn("Allocation API: +0,00 EUR", report)
 
     def test_unavailable_budget_is_explicit(self):
         import usage
