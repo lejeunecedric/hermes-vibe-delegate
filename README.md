@@ -1,4 +1,4 @@
-# Mistral Vibe CLI
+# Mistral Vibe CLI task delegation for Hermes Agent
 
 Use [Mistral Vibe](https://mistral.ai/products/vibe) as an autonomous coding worker orchestrated by Hermes tools. Vibe is Mistral's provider-hosted AI coding agent with a TUI and a headless CLI.
 
