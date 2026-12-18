@@ -93,8 +93,10 @@ vibe_delegate(task="Implement the parser", workdir="/repo", role="executor")
 vibe_review(target="origin/main", workdir="/repo", role="reviewer")
 ```
 
-Default roles: `planner`, `plan-checker`, `reviewer`, `verifier` use
-`mistral-large-4`; `executor` and `fixer` use `mistral-5-0-nano`.
+Default roles: `planner`, `reviewer`, and `fixer` use `mistral-5-0-flash`;
+`executor` and `verifier` use `mistral-5-0-nano`. `plan-checker` retains
+`mistral-large-4` for careful planning checks. Without a role, the general default
+remains `mistral-large-4`.
 
 Customize the map per Hermes profile in
 `<profile>/plugin-data/vibe-delegate/roles.json`:
