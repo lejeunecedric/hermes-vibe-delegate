@@ -82,6 +82,35 @@ vibe_delegate(task="Port the parser to Rust", workdir="/repo",
               max_price=2.0, max_tokens=200_000)
 ```
 
+## Model Selection by Role
+
+`model` explicit has the highest priority. Without it, `role` selects a model
+from the role map, then falls back to `mistral-large-4`:
+
+```python
+vibe_delegate(task="Plan the next phase", workdir="/repo", role="planner")
+vibe_delegate(task="Implement the parser", workdir="/repo", role="executor")
+vibe_review(target="origin/main", workdir="/repo", role="reviewer")
+```
+
+Default roles: `planner`, `plan-checker`, `reviewer`, `verifier` use
+`mistral-large-4`; `executor` and `fixer` use `mistral-5-0-nano`.
+
+Customize the map per Hermes profile in
+`<profile>/plugin-data/vibe-delegate/roles.json`:
+
+```json
+{
+  "planner": "mistral-large-4",
+  "executor": "mistral-5-0-flash",
+  "reviewer": "mistral-medium-latest"
+}
+```
+
+`VIBE_DELEGATE_ROLE_MODELS` accepts the same JSON object and overrides the file.
+Invalid JSON or entries are ignored. `vibe_batch` accepts `role` as its default;
+individual tasks can still set their own explicit `model`.
+
 ## Interactive Sessions
 
 Vibe has no Hermes-side TUI. For iterative work, keep the session on the CLI side and drive it through the tool:
@@ -112,6 +141,7 @@ For a raw interactive TUI, run `vibe` yourself in a `pty=true` terminal outside 
 | `task` | the prompt; one-shot execution |
 | `workdir` | scope the run to a directory |
 | `model` | force a model (`mistral-large-4` by default) |
+| `role` | select a configured model by delegation role; explicit `model` wins |
 | `thinking` | reasoning effort: `off` / `low` / `medium` / `high` / `xhigh` / `max` |
 | `continue_session` / `resume_session` | continue the last session, or a specific id |
 | `session_id` | name a new session for later resume |

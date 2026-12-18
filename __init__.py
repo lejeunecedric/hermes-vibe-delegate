@@ -13,12 +13,77 @@ from typing import Any
 
 try:  # paquet
     from .batch import batch_status, create_batch, list_batches, run_batch
-    from .runner import DEFAULT_MODEL, _pool_api_key, run_vibe
+    from .runner import DEFAULT_MODEL, PROFILE_DIR, _pool_api_key, run_vibe
     from .usage import read_usage
 except ImportError:  # chargé comme module plat par le loader Hermes
     from batch import batch_status, create_batch, list_batches, run_batch
-    from runner import DEFAULT_MODEL, _pool_api_key, run_vibe
+    from runner import DEFAULT_MODEL, PROFILE_DIR, _pool_api_key, run_vibe
     from usage import read_usage
+
+DEFAULT_ROLE_MODELS = {
+    "planner": "mistral-large-4",
+    "plan-checker": "mistral-large-4",
+    "executor": "mistral-5-0-nano",
+    "fixer": "mistral-5-0-nano",
+    "reviewer": "mistral-large-4",
+    "verifier": "mistral-large-4",
+}
+
+ROLE_MODELS_ENV = "VIBE_DELEGATE_ROLE_MODELS"
+ROLE_MODELS_FILE = PROFILE_DIR / "plugin-data" / "vibe-delegate" / "roles.json"
+
+
+def _merge_role_models(merged: dict[str, str], data: object) -> None:
+    if not isinstance(data, dict):
+        return
+    for key, value in data.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            continue
+        role = key.strip()
+        model = value.strip()
+        if role and model:
+            merged[role] = model
+
+
+def role_models() -> dict[str, str]:
+    """Modèles par rôle : `<profile>/plugin-data/vibe-delegate/roles.json`.
+
+    Le fichier est surchargé par l'env JSON `VIBE_DELEGATE_ROLE_MODELS`.
+    Sans configuration, utilise les rôles par défaut. Les entrées vides ou
+    invalides sont ignorées ; les clés inconnues restent autorisées.
+    """
+    import json
+    import os
+    merged = dict(DEFAULT_ROLE_MODELS)
+    if ROLE_MODELS_FILE.is_file():
+        try:
+            data = json.loads(ROLE_MODELS_FILE.read_text())
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            _merge_role_models(merged, data)
+    raw = os.environ.get(ROLE_MODELS_ENV, "").strip()
+    if raw:
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        _merge_role_models(merged, data)
+    return merged
+
+
+def resolve_model(args: dict[str, Any]) -> str:
+    """Priorité : `model` explicite > `role` configuré > défaut."""
+    explicit = args.get("model")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    role = args.get("role")
+    if isinstance(role, str) and role.strip():
+        mapped = role_models().get(role.strip())
+        if mapped:
+            return mapped
+    return DEFAULT_MODEL
+
 
 _MODEL_DESC = (
     "Modèle Vibe. Défaut `mistral-large-4`. Autres: mistral-5-0-flash, "
@@ -38,6 +103,11 @@ DELEGATE_SCHEMA = {
             "task": {"type": "string", "description": "La tâche de code, complète et explicite."},
             "workdir": {"type": "string", "description": "Répertoire de travail absolu."},
             "model": {"type": "string", "description": _MODEL_DESC},
+            "role": {
+                "type": "string",
+                "description": "Rôle de délégation (planner, executor, reviewer, verifier...). "
+                               "Choisit le modèle configuré si `model` n'est pas fourni.",
+            },
             "max_turns": {"type": "integer", "description": "Tours assistant max (défaut 12, max 40)."},
             "time_limit": {"type": "integer", "description": "Délai max en secondes (défaut 600)."},
             "thinking": {
@@ -98,6 +168,10 @@ REVIEW_SCHEMA = {
             },
             "workdir": {"type": "string", "description": "Dépôt git à examiner."},
             "model": {"type": "string", "description": _MODEL_DESC},
+            "role": {
+                "type": "string",
+                "description": "Rôle de revue (reviewer, verifier...). Choisit le modèle configuré si `model` n'est pas fourni.",
+            },
             "focus": {
                 "type": "string",
                 "description": "Angle de revue (ex: sécurité, perf, lisibilité).",
@@ -133,7 +207,7 @@ def _delegate(
     try:
         return run_vibe(
             task=str(args["task"]), workdir=args.get("workdir"),
-            model=args.get("model") or DEFAULT_MODEL,
+            model=resolve_model(args),
             max_turns=int(args.get("max_turns", 12)),
             time_limit=int(args.get("time_limit", 600)),
             approval=str(args.get("approval", "auto-approve")),
@@ -179,6 +253,10 @@ BATCH_START_SCHEMA = {
             },
             "workdir": {"type": "string", "description": "Répertoire commun par défaut."},
             "model": {"type": "string", "description": _MODEL_DESC},
+            "role": {
+                "type": "string",
+                "description": "Rôle par défaut pour les tâches sans `model` (executor, fixer...).",
+            },
             "batch_id": {"type": "string", "description": "Nom de la file (défaut auto)."},
             "run_now": {
                 "type": "boolean",
@@ -239,7 +317,7 @@ def _review(
     if not isinstance(target, str) or not target:
         return "ERREUR: vibe_review attend un target non vide."
     workdir = args.get("workdir")
-    model = args.get("model") or DEFAULT_MODEL
+    model = resolve_model(args)
     focus = args.get("focus")
     try:
         time_limit = int(args.get("time_limit", 600))
@@ -321,7 +399,7 @@ def _batch(
     try:
         state = create_batch(
             args["tasks"], workdir=args.get("workdir"),
-            model=args.get("model") or DEFAULT_MODEL, batch_id=args.get("batch_id"),
+            model=resolve_model(args), batch_id=args.get("batch_id"),
         )
     except (KeyError, TypeError, ValueError) as exc:
         return f"ERREUR: {exc}"
