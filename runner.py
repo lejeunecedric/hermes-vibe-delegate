@@ -18,7 +18,7 @@ PROFILE_DIR = PLUGIN_DIR.parent.parent  # .../profiles/<name>
 VIBE_HOME = PROFILE_DIR / "vibe-mistral"
 RUNS_DIR = VIBE_HOME / "runs"
 
-DEFAULT_MODEL = "mistral-large-4"
+DEFAULT_MODEL = "mistral-5-0-flash"
 DEFAULT_TIMEOUT = 600
 
 

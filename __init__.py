@@ -22,7 +22,7 @@ except ImportError:  # chargé comme module plat par le loader Hermes
 
 DEFAULT_ROLE_MODELS = {
     "planner": "mistral-5-0-flash",
-    "plan-checker": "mistral-large-4",
+    "plan-checker": "mistral-5-0-flash",
     "executor": "mistral-5-0-nano",
     "fixer": "mistral-5-0-flash",
     "reviewer": "mistral-5-0-flash",
@@ -86,7 +86,7 @@ def resolve_model(args: dict[str, Any]) -> str:
 
 
 _MODEL_DESC = (
-    "Modèle Vibe. Défaut `mistral-large-4`. Autres: mistral-5-0-flash, "
+    "Modèle Vibe. Défaut `mistral-5-0-flash`. Autres: mistral-large-4, "
     "mistral-5-0-nano, mistral-medium-latest, deepseek-v4-1-flash-1017, zai-glm-5-3."
 )
 
