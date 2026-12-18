@@ -66,6 +66,16 @@ class TestHermesPayloads(unittest.TestCase):
 
 
 class TestRoleModelRouting(unittest.TestCase):
+    def test_default_role_models_match_plugin_defaults(self):
+        self.assertEqual(plugin.DEFAULT_ROLE_MODELS, {
+            "planner": "mistral-5-0-flash",
+            "plan-checker": "mistral-large-4",
+            "executor": "mistral-5-0-nano",
+            "fixer": "mistral-5-0-flash",
+            "reviewer": "mistral-5-0-flash",
+            "verifier": "mistral-5-0-nano",
+        })
+
     def test_explicit_model_wins_over_role(self):
         with mock.patch.object(plugin, "run_vibe", return_value="ok") as run:
             plugin._delegate({

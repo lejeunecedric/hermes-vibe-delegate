@@ -21,12 +21,12 @@ except ImportError:  # chargé comme module plat par le loader Hermes
     from usage import read_usage
 
 DEFAULT_ROLE_MODELS = {
-    "planner": "mistral-large-4",
+    "planner": "mistral-5-0-flash",
     "plan-checker": "mistral-large-4",
     "executor": "mistral-5-0-nano",
-    "fixer": "mistral-5-0-nano",
-    "reviewer": "mistral-large-4",
-    "verifier": "mistral-large-4",
+    "fixer": "mistral-5-0-flash",
+    "reviewer": "mistral-5-0-flash",
+    "verifier": "mistral-5-0-nano",
 }
 
 ROLE_MODELS_ENV = "VIBE_DELEGATE_ROLE_MODELS"
