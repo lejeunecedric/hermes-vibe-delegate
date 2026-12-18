@@ -15,6 +15,13 @@ This plugin exposes it as five first-class Hermes tools, so the agent can delega
 - You want a queue of tasks to grind through unattended, resumable after a kill
 - You need to know what a run actually cost, and on which budget
 
+> **Plugin handler contract:** Hermes invokes plugin tools with one positional
+> argument containing the complete arguments dict. Accept that shape (`payload`,
+> plus optional context kwargs); do not declare required keyword parameters or a
+> handler that accepts only `**kwargs`. A newly installed/updated plugin may
+> remain cached in an already-running session — reload/restart the session to
+> pick up handler changes.
+
 ## Prerequisites
 
 - **Linux.** The CLI and the paths it uses are POSIX.

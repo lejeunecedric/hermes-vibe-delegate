@@ -13,6 +13,56 @@ sys.path.insert(0, str(ROOT))
 
 import batch as batch_mod  # noqa: E402
 import runner  # noqa: E402
+import __init__ as plugin  # noqa: E402
+
+
+class TestHermesPayloads(unittest.TestCase):
+    def test_delegate_unpacks_payload_and_forwards_model(self):
+        with mock.patch.object(plugin, "run_vibe", return_value="ok") as run:
+            result = plugin._delegate({
+                "task": "hello",
+                "workdir": "/repo",
+                "model": "mistral-5-0-nano",
+            })
+        self.assertEqual(result, "ok")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["task"], "hello")
+        self.assertEqual(run.call_args.kwargs["workdir"], "/repo")
+        self.assertEqual(run.call_args.kwargs["model"], "mistral-5-0-nano")
+
+    def test_review_unpacks_payload_and_forwards_model(self):
+        completed = mock.Mock(returncode=0, stdout="diff --git a/a b/a\n", stderr="")
+        with mock.patch("subprocess.run", return_value=completed), \
+             mock.patch.object(plugin, "run_vibe", return_value="ok") as run:
+            result = plugin._review({
+                "target": "origin/main",
+                "workdir": "/repo",
+                "model": "mistral-5-0-flash",
+            })
+        self.assertEqual(result, "ok")
+        self.assertEqual(run.call_args.kwargs["model"], "mistral-5-0-flash")
+        self.assertIn("diff --git", run.call_args.kwargs["task"])
+
+    def test_batch_unpacks_payload_and_forwards_model(self):
+        with mock.patch.object(plugin, "create_batch", return_value={
+            "id": "b1", "items": [{"task": "hello"}],
+        }) as create, mock.patch.object(plugin, "run_batch", return_value="ok") as run:
+            result = plugin._batch({
+                "tasks": [{"task": "hello"}],
+                "workdir": "/repo",
+                "model": "mistral-5-0-nano",
+                "run_now": True,
+            })
+        self.assertEqual(result, "ok")
+        self.assertEqual(create.call_args.kwargs["model"], "mistral-5-0-nano")
+        self.assertEqual(create.call_args.kwargs["workdir"], "/repo")
+        run.assert_called_once_with("b1", max_turns=10, time_limit=300,
+                                    stop_on_error=False, retry_failed=False, max_items=None)
+
+    def test_batch_status_unpacks_optional_payload(self):
+        with mock.patch.object(plugin, "list_batches", return_value="batches") as list_all:
+            self.assertEqual(plugin._batch_status({}), "batches")
+        list_all.assert_called_once_with()
 
 
 class TestKeyResolution(unittest.TestCase):

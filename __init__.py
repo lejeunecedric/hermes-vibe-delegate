@@ -9,6 +9,8 @@ Feature set aligné sur la skill OpenCode : one-shot, review PR, sessions
 """
 from __future__ import annotations
 
+from typing import Any
+
 try:  # paquet
     from .batch import batch_status, create_batch, list_batches, run_batch
     from .runner import DEFAULT_MODEL, _pool_api_key, run_vibe
@@ -118,34 +120,37 @@ STRICT_REVIEW_PROMPT = (
 
 
 def _delegate(
-    task: str,
-    workdir: str | None = None,
-    model: str | None = DEFAULT_MODEL,
-    max_turns: int = 12,
-    time_limit: int = 600,
-    thinking: str | None = None,
-    worktree: str | None = None,
-    add_dirs: list[str] | None = None,
-    continue_session: bool = False,
-    resume_session: str | None = None,
-    session_id: str | None = None,
-    max_price: float | None = None,
-    max_tokens: int | None = None,
-    enabled_tools: list[str] | None = None,
-    disabled_tools: list[str] | None = None,
-    approval: str = "auto-approve",
-    output_format: str = "text",
-    **_: object,
+    payload: dict[str, Any] | str,
+    **kwargs: Any,
 ) -> str:
-    return run_vibe(
-        task=task, workdir=workdir, model=model, max_turns=int(max_turns),
-        time_limit=int(time_limit), approval=approval, thinking=thinking,
-        worktree=worktree, add_dirs=add_dirs, continue_session=bool(continue_session),
-        resume_session=resume_session or None, session_id=session_id or None,
-        max_price=max_price, max_tokens=max_tokens,
-        enabled_tools=enabled_tools, disabled_tools=disabled_tools,
-        output_format=output_format,
-    )
+    """Hermes passes plugin arguments as one positional dict."""
+    if isinstance(payload, str):
+        args = {"task": payload, **kwargs}
+    elif isinstance(payload, dict):
+        args = payload
+    else:
+        return f"ERREUR: paramètres invalides pour vibe_delegate: {payload!r}"
+    try:
+        return run_vibe(
+            task=str(args["task"]), workdir=args.get("workdir"),
+            model=args.get("model") or DEFAULT_MODEL,
+            max_turns=int(args.get("max_turns", 12)),
+            time_limit=int(args.get("time_limit", 600)),
+            approval=str(args.get("approval", "auto-approve")),
+            thinking=args.get("thinking"),
+            worktree=args.get("worktree"),
+            add_dirs=args.get("add_dirs"),
+            continue_session=bool(args.get("continue_session", False)),
+            resume_session=args.get("resume_session"),
+            session_id=args.get("session_id"),
+            max_price=args.get("max_price"),
+            max_tokens=args.get("max_tokens"),
+            enabled_tools=args.get("enabled_tools"),
+            disabled_tools=args.get("disabled_tools"),
+            output_format=str(args.get("output_format", "text")),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        return f"ERREUR: paramètres invalides pour vibe_delegate: {exc}"
 
 
 BATCH_START_SCHEMA = {
@@ -220,13 +225,26 @@ USAGE_SCHEMA = {
 
 
 def _review(
-    target: str,
-    workdir: str | None = None,
-    model: str | None = DEFAULT_MODEL,
-    focus: str | None = None,
-    time_limit: int = 600,
-    **_: object,
+    payload: dict[str, Any] | str,
+    **kwargs: Any,
 ) -> str:
+    """Hermes passes plugin arguments as one positional dict."""
+    if isinstance(payload, str):
+        args = {"target": payload, **kwargs}
+    elif isinstance(payload, dict):
+        args = payload
+    else:
+        return f"ERREUR: paramètres invalides pour vibe_review: {payload!r}"
+    target = args.get("target")
+    if not isinstance(target, str) or not target:
+        return "ERREUR: vibe_review attend un target non vide."
+    workdir = args.get("workdir")
+    model = args.get("model") or DEFAULT_MODEL
+    focus = args.get("focus")
+    try:
+        time_limit = int(args.get("time_limit", 600))
+    except (TypeError, ValueError):
+        return "ERREUR: time_limit doit être un entier pour vibe_review."
     """Revue de PR/diff : construit le diff en amont, ne laisse pas Vibe le deviner."""
     import subprocess
     from pathlib import Path
@@ -285,40 +303,51 @@ def _review(
     )
     return run_vibe(
         task=task, workdir=str(cwd), model=model, max_turns=4,
-        time_limit=int(time_limit), approval="auto-approve", capture_usage=True,
+        time_limit=time_limit, approval="auto-approve", capture_usage=True,
     )
 
 
 def _batch(
-    tasks: list,
-    workdir: str | None = None,
-    model: str | None = DEFAULT_MODEL,
-    batch_id: str | None = None,
-    run_now: bool = True,
-    max_turns: int = 10,
-    time_limit: int = 300,
-    stop_on_error: bool = False,
-    retry_failed: bool = False,
-    max_items: int | None = None,
-    **_: object,
+    payload: dict[str, Any] | list[Any],
+    **kwargs: Any,
 ) -> str:
+    """Hermes passes plugin arguments as one positional dict."""
+    if isinstance(payload, list):
+        args = {"tasks": payload, **kwargs}
+    elif isinstance(payload, dict):
+        args = payload
+    else:
+        return f"ERREUR: paramètres invalides pour vibe_batch: {payload!r}"
     try:
-        state = create_batch(tasks, workdir=workdir, model=model, batch_id=batch_id)
-    except ValueError as exc:
+        state = create_batch(
+            args["tasks"], workdir=args.get("workdir"),
+            model=args.get("model") or DEFAULT_MODEL, batch_id=args.get("batch_id"),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
         return f"ERREUR: {exc}"
-    if not run_now:
+    if not bool(args.get("run_now", True)):
         return (
             f"Batch {state['id']} créé avec {len(state['items'])} tâche(s). "
             "Lance-le avec vibe_batch_status(batch_id=...) puis run."
         )
-    return run_batch(
-        state["id"], max_turns=int(max_turns), time_limit=int(time_limit),
-        stop_on_error=bool(stop_on_error), retry_failed=bool(retry_failed),
-        max_items=int(max_items) if max_items is not None else None,
-    )
+    try:
+        max_items = args.get("max_items")
+        return run_batch(
+            state["id"], max_turns=int(args.get("max_turns", 10)),
+            time_limit=int(args.get("time_limit", 300)),
+            stop_on_error=bool(args.get("stop_on_error", False)),
+            retry_failed=bool(args.get("retry_failed", False)),
+            max_items=int(max_items) if max_items is not None else None,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        return f"ERREUR: paramètres invalides pour vibe_batch: {exc}"
 
 
-def _batch_status(batch_id: str | None = None, **_: object) -> str:
+def _batch_status(payload: dict[str, Any] | str | None = None, **_: Any) -> str:
+    if isinstance(payload, dict):
+        batch_id = payload.get("batch_id")
+    else:
+        batch_id = payload
     return batch_status(batch_id) if batch_id else list_batches()
 
 
